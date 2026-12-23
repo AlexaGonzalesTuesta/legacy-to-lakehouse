@@ -3,6 +3,7 @@
 # watermark     : column that changes whenever a row changes; drives incremental extracts
 # pii           : columns hashed with SHA-256 before they reach silver; raw values never leave bronze
 # scd2          : attributes whose history is kept (valid_from / valid_to) instead of overwritten
+# component_source : column mapped to one shared component name, so recalls and complaints can be joined
 # expectations  : rows that fail go to the quarantine table instead of silver
 
 hash_salt_env: LAKEHOUSE_PII_SALT   # set this secret in production; the demo uses a fixed salt
@@ -12,6 +13,7 @@ tables:
     source: NHTSA Recalls API (real)
     primary_key: [campaign_number, make, model, model_year]
     watermark: updated_at
+    component_source: component
     columns:
       campaign_number: string
       make: string
@@ -33,6 +35,7 @@ tables:
     source: NHTSA Complaints API (real)
     primary_key: [odi_number, make, model, model_year]
     watermark: updated_at
+    component_source: components
     columns:
       odi_number: string
       make: string

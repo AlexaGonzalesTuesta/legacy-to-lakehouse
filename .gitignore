@@ -6,6 +6,6 @@ work/
 spark-warehouse/
 metastore_db/
 derby.log
-site/data/run.json
+site/data/
 site/demo.gif
 site/screenshot.png

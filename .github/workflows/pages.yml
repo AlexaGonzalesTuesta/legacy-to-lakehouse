@@ -28,7 +28,7 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: pip install -r requirements.txt playwright pillow
-      - name: Migrate the legacy database (initial load + 7 nightly loads + full reload)
+      - name: Migrate both legacy databases (initial load + 7 nightly loads + full reload each)
         run: python -m lakehouse --days 7
       - name: Capture the README screenshot and demo GIF
         run: |

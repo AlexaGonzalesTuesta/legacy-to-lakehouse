@@ -1,4 +1,4 @@
-/* Legacy to Lakehouse: cutover readiness board. Reads data/run.json written by `python -m lakehouse`. */
+/* Legacy to Lakehouse: cutover readiness board. Reads data/<dataset>.json written by `python -m lakehouse`. */
 (function () {
   "use strict";
   var app = document.getElementById("app");
@@ -7,20 +7,51 @@
     cutover: '<path d="M2.5 8.5l3 3 8-8"/><path d="M13.5 9v4.5h-11v-11H9"/>',
     loads: '<circle cx="8" cy="8" r="5.8"/><path d="M8 4.8V8l2.2 1.6"/>',
     recalls: '<path d="M10.2 2.4a3.2 3.2 0 0 0-3.9 4.1L2.4 10.4a1.4 1.4 0 0 0 2 2l3.9-3.9a3.2 3.2 0 0 0 4.1-3.9l-1.9 1.9-1.6-.5-.5-1.6z"/>',
+    valuation: '<path d="M2.5 13.5h11"/><path d="M4 13V8.5M8 13V3.5M12 13V6.5"/>',
     pipeline: '<path d="M8 2.2l5.8 3L8 8.2 2.2 5.2z"/><path d="M2.2 8L8 11l5.8-3"/><path d="M2.2 10.8L8 13.8l5.8-3"/>'
   };
-  var VIEWS = [
+  var DATASETS = {
+    funds: {
+      label: "Fund operations", source: "Fund operations DB", schema: "funds", view: "valuation",
+      foot: "Larkspur Funds is fictional and all data is synthetic. The 8 bad prices were planted to test the checks.",
+      fix: "Get a vendor or fair-value price for the 5 bonds and correct the 3 future dates in the legacy system. The next nightly load picks them up.",
+      history: { name: "Rating history", tour: "Rating changes kept as SCD Type 2", help: "credit rating and status", key: "security_id", cols: [["credit_rating", "Rating"], ["status", "Status"]], label: "Security" },
+      about: ["Larkspur Funds, its funds, issuers and clients are fictional and every row is synthetic. The table shapes follow a typical fund operations setup: security master, vendor prices, positions, trades and client accounts.",
+        "business days of prices, trades and account changes were simulated after the initial full load. 8 bad price rows were planted on purpose: 5 zero prices and 3 keyed with next year's date.",
+        "The lakehouse values each position at the newest valid price and flags it as stale when that price is older than the valuation date. The legacy report uses the latest-dated price, bad rows included."]
+    },
+    recalls: {
+      label: "Vehicle recalls", source: "Recall operations DB", schema: "l2l", view: "recalls",
+      foot: "Recalls are real NHTSA data. Dealers, owners and repairs are synthetic.",
+      fix: "Fix these rows in the legacy system, or agree a rule change with the data owner. The next nightly load picks them up.",
+      history: { name: "Dealer history", tour: "Dealer history kept as SCD Type 2", help: "dealer region and status", key: "dealer_code", cols: [["region", "Region"], ["status", "Status"]], label: "Dealer" },
+      about: ["Recalls and complaints are real NHTSA data for GM vehicles, model years 2021 to 2025. Dealers, owners and repair orders are synthetic and every person is fictional.",
+        "nightly loads were simulated after the initial full load. 8 bad repair orders were planted in the legacy data on purpose.",
+        "Campaign rankings include recalls with 20 or more vehicles."]
+    }
+  };
+  var ALL_VIEWS = [
     { id: "cutover", name: "Cutover readiness",
       help: "Compare each legacy table with its lakehouse copy. A table is ready for cutover only when no rows are missing, extra or changed. Click any row to see its data contract and what is blocking it." },
     { id: "loads", name: "Nightly loads",
       help: "Each night only rows whose updated_at changed are extracted and merged. Compare a nightly load with a full reload, then review every load below." },
-    { id: "recalls", name: "Recall completion",
+    { id: "valuation", name: "Fund valuation", only: "funds",
+      help: "Each fund valued twice: by the legacy report and from the lakehouse gold layer. Open Price exceptions to see the 8 rows behind every difference." },
+    { id: "recalls", name: "Recall completion", only: "recalls",
       help: "Recall campaigns and dealers with the lowest share of affected vehicles repaired, built from the gold layer. Switch between campaigns and dealers with the tabs." },
     { id: "pipeline", name: "Pipeline",
-      help: "Row counts in every layer of the medallion pipeline, and the dealer region and status changes kept as SCD Type 2 history." }
+      help: "Row counts in every layer of the medallion pipeline, and the changes kept as SCD Type 2 history." }
   ];
-  var state = { run: null, view: viewFromHash(), open: {}, opened: false, q: "", status: "all",
+  var state = { run: null, data: dataFromUrl(), view: null, fundsTab: "funds", open: {}, opened: false, q: "", status: "all",
                 recallsTab: "campaigns", pipelineTab: "layers" };
+
+  state.view = viewFromHash();
+
+  function dataFromUrl() { var d = new URLSearchParams(location.search).get("data"); return DATASETS[d] ? d : "funds"; }
+  function ds() { return DATASETS[state.data]; }
+  function views() { return ALL_VIEWS.filter(function (v) { return !v.only || v.only === state.data; }); }
+  function money(n) { return (n < 0 ? "-$" : "$") + Math.abs(n).toLocaleString("en-US", { maximumFractionDigits: 0 }); }
+  function millions(n) { return n >= 1e9 ? "$" + (n / 1e9).toFixed(1) + "B" : "$" + (n / 1e6).toFixed(1) + "M"; }
 
   function el(tag, attrs, children) {
     var n = document.createElement(tag);
@@ -62,12 +93,12 @@
     }));
   }
   function blockedTables() { return state.run ? state.run.reconciliation.filter(function (r) { return r.status !== "ready"; }) : []; }
-  function view() { return VIEWS.filter(function (v) { return v.id === state.view; })[0]; }
+  function view() { return views().filter(function (v) { return v.id === state.view; })[0]; }
 
   /* Routing: side nav driven by the URL hash */
   function viewFromHash() {
     var h = (location.hash || "").replace("#", "");
-    return VIEWS.some(function (v) { return v.id === h; }) ? h : "cutover";
+    return views().some(function (v) { return v.id === h; }) ? h : "cutover";
   }
   function go(id, openKey) {
     if (openKey) state.open[openKey] = true;
@@ -78,13 +109,34 @@
     if (n) n.scrollIntoView({ behavior: "smooth", block: "center" });
     else window.scrollTo({ top: 0 });
   }
-  window.addEventListener("popstate", function () { state.view = viewFromHash(); render(); });
+  window.addEventListener("popstate", function () {
+    var d = dataFromUrl();
+    if (d !== state.data) { state.data = d; state.view = viewFromHash(); reset(); load(); return; }
+    state.view = viewFromHash(); render();
+  });
+  function reset() { state.run = null; state.open = {}; state.opened = false; state.q = ""; state.status = "all"; }
+  function switchData(id) {
+    if (id === state.data) return;
+    var next = state.view === "valuation" || state.view === "recalls" ? DATASETS[id].view : state.view;
+    state.data = id; state.view = next; reset();
+    history.pushState(null, "", (id === "funds" ? location.pathname : "?data=" + id) + "#" + next);
+    load();
+  }
+  function renderSwitch() {
+    var w = document.getElementById("datasets");
+    w.innerHTML = "";
+    Object.keys(DATASETS).forEach(function (id) {
+      w.appendChild(el("button", { type: "button", "aria-pressed": id === state.data ? "true" : "false", text: DATASETS[id].label,
+        onclick: function () { switchData(id); } }));
+    });
+  }
 
   function renderNav() {
+    renderSwitch();
     var nav = document.getElementById("nav");
     nav.innerHTML = "";
     var nBlocked = blockedTables().length;
-    VIEWS.forEach(function (v, i) {
+    views().forEach(function (v, i) {
       if (i === 1) nav.appendChild(el("div", { class: "rule", role: "presentation" }));
       nav.appendChild(el("a", { href: "#" + v.id, "aria-current": state.view === v.id ? "page" : null,
         onclick: function (e) { e.preventDefault(); go(v.id); } },
@@ -110,8 +162,11 @@
       var items = [el("div", { class: "group", text: "Guided tour" })];
       if (b) items.push(item("Why " + b.table + " is blocked", function () { state.q = ""; state.status = "all"; go("cutover", b.table); }));
       items.push(item("Nightly load vs. full reload", function () { go("loads"); }));
-      items.push(item("Recalls with the fewest repairs done", function () { state.recallsTab = "campaigns"; go("recalls"); }));
-      items.push(item("Dealer history kept as SCD Type 2", function () { state.pipelineTab = "history"; go("pipeline"); }));
+      if (state.data === "funds") {
+        items.push(item("Funds the legacy report misvalues", function () { state.fundsTab = "funds"; go("valuation"); }));
+        items.push(item("The 8 price rows behind it", function () { state.fundsTab = "exceptions"; go("valuation"); }));
+      } else items.push(item("Recalls with the fewest repairs done", function () { state.recallsTab = "campaigns"; go("recalls"); }));
+      items.push(item(ds().history.tour, function () { state.pipelineTab = "history"; go("pipeline"); }));
       items.push(el("div", { class: "sep" }));
       items.push(item("About this data", about));
       items.push(item("Reload latest run", load));
@@ -142,12 +197,12 @@
     d.appendChild(el("button", { type: "button", class: "x", "aria-label": "Close", text: "✕", onclick: function () { d.close(); } }));
     d.appendChild(el("h2", { id: "aboutTitle", text: "About this data" }));
     [
-      "Recalls and complaints are real NHTSA data for GM vehicles, model years 2021 to 2025. Dealers, owners and repair orders are synthetic and every person is fictional.",
-      s.nights + " nightly loads were simulated after the initial full load. 8 bad repair orders were planted in the legacy data on purpose.",
+      ds().about[0],
+      s.nights + " " + ds().about[1],
       "Legacy SQLite database → nightly watermark extract to the landing zone → PySpark bronze, silver and gold → reconciliation against a key-and-hash snapshot of the legacy system. Spark " + state.run.spark_version + ".",
-      "Bronze holds raw text exactly as landed and is access-restricted because it holds raw PII. Silver is typed, validated, deduplicated and merged, with PII hashed, bad rows quarantined and dealer history kept as SCD Type 2. Gold holds the business tables for recall operations and product safety.",
-      "Rows processed is what drives cloud compute cost at scale; at this demo's size, Spark's fixed start-up work keeps the time difference between a nightly load and a full reload small.",
-      "Campaign rankings include recalls with 20 or more vehicles."
+      "Bronze holds raw text exactly as landed and is access-restricted because it holds raw PII. Silver is typed, validated, deduplicated and merged, with PII hashed, bad rows quarantined and history kept as SCD Type 2. Gold holds the business tables.",
+      "Rows processed is what drives cloud compute cost at scale; at this demo's size, Spark's fixed work per table means a nightly load is not faster than a full reload.",
+      ds().about[2]
     ].forEach(function (t) { d.appendChild(el("p", { text: t })); });
     d.showModal();
   }
@@ -159,7 +214,7 @@
         r.missing, r.extra, r.changed, r.status].join(",");
     }));
     var a = el("a", { href: URL.createObjectURL(new Blob([lines.join("\n") + "\n"], { type: "text/csv" })),
-      download: "cutover-readiness-" + String(state.run.generated_at).slice(0, 10) + ".csv" });
+      download: "cutover-readiness-" + state.data + "-" + String(state.run.generated_at).slice(0, 10) + ".csv" });
     document.body.appendChild(a); a.click(); a.remove();
   }
 
@@ -174,7 +229,9 @@
       kpi("Legacy rows matched", el("div", { class: "value", text: (Math.floor(s.rows_matched / s.rows_legacy * 10000) / 100).toFixed(2) + "%" }),
           fmt(s.rows_matched) + " of " + fmt(s.rows_legacy)),
       kpi("Rows per nightly load", el("div", { class: "value", text: fmt(s.nightly_rows_avg) }), s.rows_saved_pct + "% fewer than a full reload"),
-      kpi("PII columns hashed", el("div", { class: "value", text: String(s.pii_columns_hashed) }), "Before the silver layer")
+      state.data === "funds"
+        ? kpi("Legacy valuation error", el("div", { class: "value", text: millions(s.value_misstated) }), "Across " + s.funds_misvalued + " of " + s.funds + " funds")
+        : kpi("PII columns hashed", el("div", { class: "value", text: String(s.pii_columns_hashed) }), "Before the silver layer")
     ]);
   }
 
@@ -230,12 +287,12 @@
         (r.quarantine_reasons.length ? ". They were quarantined for breaking: " + r.quarantine_reasons.map(function (q) { return q.rule + " (" + q.rows + ")"; }).join(", ") + "." : "."));
       if (r.extra) reasons.push(fmt(r.extra) + " lakehouse rows no longer exist in the legacy system.");
       if (r.changed) reasons.push(fmt(r.changed) + " rows have different values in the two systems.");
-      var sql = "SELECT * FROM workspace.l2l_silver.quarantine WHERE table_name = '" + r.table + "'";
+      var sql = "SELECT * FROM workspace." + ds().schema + "_silver.quarantine WHERE table_name = '" + r.table + "'";
       var facts = [el("dt", { text: "Blocked by" }), el("dd", {}, reasons.map(function (t) { return el("div", { text: t }); }))];
       Object.keys(r.samples).forEach(function (k) {
         facts.push(el("dt", { text: "Example " + k }), el("dd", {}, [el("code", { text: r.samples[k].join(", ") })]));
       });
-      facts.push(el("dt", { text: "Next step" }), el("dd", { text: "Fix these rows in the legacy system, or agree a rule change with the data owner. The next nightly load picks them up." }));
+      facts.push(el("dt", { text: "Next step" }), el("dd", { text: ds().fix }));
       var copyBtn = el("button", { type: "button", class: "copy", text: "Copy", onclick: function (e) {
         e.stopPropagation();
         var done = function () { copyBtn.textContent = "Copied"; setTimeout(function () { copyBtn.textContent = "Copy"; }, 1400); };
@@ -259,14 +316,10 @@
   function loads() {
     var s = state.run.summary;
     var maxRows = Math.max(s.full_reload_rows, s.nightly_rows_avg);
-    var maxSec = Math.max(s.full_reload_seconds, s.nightly_load_seconds_avg);
     var compare = el("div", { class: "compare", role: "group", "aria-label": "Nightly load compared with a full reload" }, [
       el("div", { class: "grp", text: "Rows processed" }),
       el("span", { text: "Nightly incremental" }), bar(s.nightly_rows_avg / maxRows), el("span", { class: "num", text: fmt(s.nightly_rows_avg) }),
-      el("span", { text: "Full reload" }), bar(s.full_reload_rows / maxRows, true), el("span", { class: "num", text: fmt(s.full_reload_rows) }),
-      el("div", { class: "grp", text: "Load time, seconds" }),
-      el("span", { text: "Nightly incremental" }), bar(s.nightly_load_seconds_avg / maxSec), el("span", { class: "num", text: s.nightly_load_seconds_avg.toFixed(1) }),
-      el("span", { text: "Full reload" }), bar(s.full_reload_seconds / maxSec, true), el("span", { class: "num", text: s.full_reload_seconds.toFixed(1) })
+      el("span", { text: "Full reload" }), bar(s.full_reload_rows / maxRows, true), el("span", { class: "num", text: fmt(s.full_reload_rows) })
     ]);
     var rows = state.run.batches.map(function (b) {
       var sum = function (k) { return b.tables.reduce(function (a, t) { return a + (t[k] || 0); }, 0); };
@@ -279,6 +332,7 @@
       ]);
     });
     return el("section", { "aria-label": "Nightly loads" }, [compare,
+      el("p", { class: "aside note", text: "Rows processed is what drives cost at scale. At this size it does not save time: a full reload took " + s.full_reload_seconds.toFixed(1) + " seconds, because Spark's fixed work per table outweighs the rows saved." }),
       table(["Load", "Type", "Rows landed", "Inserted", "Updated", "Deleted", "Quarantined", "Load (s)", "Reconcile (s)"], rows, [2, 3, 4, 5, 6, 7, 8])]);
   }
 
@@ -316,6 +370,40 @@
       body]);
   }
 
+  function valuation() {
+    var g = state.run.gold;
+    var s = state.run.summary;
+    var body;
+    if (state.fundsTab === "funds") {
+      body = table(["Fund", "Positions", "On a stale price", "Legacy report", "Lakehouse", "Difference"], g.funds.map(function (f) {
+        var off = Math.abs(f.difference) >= 1;
+        return el("tr", { class: "row" }, [
+          el("td", { class: "key" }, [f.fund_name, el("div", { class: "sub", text: f.fund_code })]),
+          numCell(f.positions), numCell(f.stale_positions),
+          el("td", { class: "num", text: money(f.legacy_value) }), el("td", { class: "num", text: money(f.market_value) }),
+          el("td", { class: "num" + (off ? " off" : " zero"), text: off ? "+" + money(f.difference) : "0" })
+        ]);
+      }), [1, 2, 3, 4, 5]);
+    } else {
+      body = table(["Security", "Rule broken", "Legacy price", "Lakehouse price", "Held by", "Value difference"], g.price_exceptions.map(function (x) {
+        return el("tr", { class: "row" }, [
+          el("td", { class: "key" }, [x.security_id, el("div", { class: "sub", text: x.issuer_name + ", " + x.asset_class.toLowerCase() })]),
+          el("td", {}, [el("code", { text: x.failed_rules })]),
+          el("td", { class: "num" }, [Number(x.bad_price).toFixed(2), el("div", { class: "sub", text: "dated " + x.bad_price_date })]),
+          el("td", { class: "num" }, [Number(x.used_price).toFixed(2), el("div", { class: "sub", text: "dated " + x.used_price_date })]),
+          el("td", { text: x.funds || "-" }),
+          el("td", { class: "num off", text: x.value_difference === null ? "-" : "+" + money(x.value_difference) })
+        ]);
+      }), [2, 3, 5]);
+    }
+    return el("section", { "aria-label": "Fund valuation" }, [
+      tabs("fundsTab", [["funds", "Funds"], ["exceptions", "Price exceptions"]]),
+      el("div", { class: "toolbar" }, [el("span", { class: "aside", text: state.fundsTab === "funds"
+        ? "The legacy report understates " + s.funds_misvalued + " of " + s.funds + " funds by " + millions(s.value_misstated) + " in total, on " + millions(s.total_market_value) + " of assets."
+        : "Five bonds are carried at zero and three prices are dated next year. The lakehouse uses the last valid price and flags it if stale." })]),
+      body]);
+  }
+
   function pipeline() {
     var L = state.run.layers;
     var body;
@@ -329,16 +417,19 @@
           }))])]);
       }));
     } else {
-      var hist = state.run.dealer_history.map(function (h) {
-        return el("tr", { class: "row" }, [el("td", { class: "key", text: h.dealer_code }), el("td", { text: h.region }),
-          el("td", { text: h.status.charAt(0).toUpperCase() + h.status.slice(1) }),
-          el("td", { class: "mono", style: "font-size:12px", text: String(h.valid_from).slice(0, 16) }),
-          el("td", { class: "mono", style: "font-size:12px", text: h.valid_to ? String(h.valid_to).slice(0, 16) : "-" }),
-          el("td", {}, [el("span", { class: "status" + (h.is_current ? " ok" : ""), text: h.is_current ? "Current" : "History" })])]);
+      var H = ds().history;
+      var cap = function (t) { t = String(t); return t.charAt(0).toUpperCase() + t.slice(1); };
+      var hist = state.run.history.map(function (h) {
+        return el("tr", { class: "row" }, [el("td", { class: "key", text: h[H.key] })].concat(
+          H.cols.map(function (c) { return el("td", { text: cap(h[c[0]]) }); }),
+          [el("td", { class: "mono", style: "font-size:12px", text: String(h.valid_from).slice(0, 16) }),
+           el("td", { class: "mono", style: "font-size:12px", text: h.valid_to ? String(h.valid_to).slice(0, 16) : "-" }),
+           el("td", {}, [el("span", { class: "status" + (h.is_current ? " ok" : ""), text: h.is_current ? "Current" : "History" })])]));
       });
-      body = hist.length ? table(["Dealer", "Region", "Status", "Valid from", "Valid to", "Version"], hist) : el("p", { class: "empty", text: "No dealer changes yet." });
+      body = hist.length ? table([H.label].concat(H.cols.map(function (c) { return c[1]; }), ["Valid from", "Valid to", "Version"]), hist)
+        : el("p", { class: "empty", text: "No changes to track yet." });
     }
-    return el("section", { "aria-label": "Pipeline" }, [tabs("pipelineTab", [["layers", "Layers"], ["history", "Dealer history"]]), body]);
+    return el("section", { "aria-label": "Pipeline" }, [tabs("pipelineTab", [["layers", "Layers"], ["history", ds().history.name]]), body]);
   }
 
   function render() {
@@ -351,8 +442,8 @@
     var v = view();
     app.appendChild(el("h1", { class: "page-title", text: v.name }));
     app.appendChild(el("p", { class: "instructions", text: v.help }));
-    app.appendChild({ cutover: cutover, loads: loads, recalls: recalls, pipeline: pipeline }[state.view]());
-    app.appendChild(el("p", { class: "foot", text: "Recalls are real NHTSA data. Dealers, owners and repairs are synthetic." }));
+    app.appendChild({ cutover: cutover, loads: loads, recalls: recalls, valuation: valuation, pipeline: pipeline }[state.view]());
+    app.appendChild(el("p", { class: "foot", text: ds().foot }));
     window.scrollTo(0, y);
     if (focusId) {
       var f = document.getElementById(focusId);
@@ -364,10 +455,14 @@
     renderNav();
     app.innerHTML = "";
     app.appendChild(el("p", { class: "state loading", text: "Loading the latest pipeline run…" }));
-    fetch("data/run.json", { cache: "no-store" })
-      .then(function (r) { if (!r.ok) throw new Error("The server answered " + r.status + " for data/run.json."); return r.json(); })
+    var wanted = state.data;
+    var file = "data/" + wanted + ".json";
+    document.getElementById("workspace").textContent = ds().source + " → Databricks lakehouse";
+    fetch(file, { cache: "no-store" })
+      .then(function (r) { if (!r.ok) throw new Error("The server answered " + r.status + " for " + file + "."); return r.json(); })
       .then(function (run) {
-        if (!run || !run.reconciliation || !run.summary) throw new Error("run.json is not a Legacy to Lakehouse pipeline run.");
+        if (wanted !== state.data) return;
+        if (!run || !run.reconciliation || !run.summary) throw new Error(file + " is not a Legacy to Lakehouse pipeline run.");
         state.run = run;
         if (!state.opened) {
           var b = blockedTables()[0];
@@ -380,6 +475,7 @@
         render();
       })
       .catch(function (e) {
+        if (wanted !== state.data) return;
         app.innerHTML = "";
         app.appendChild(el("section", { class: "state error", role: "alert" }, [
           el("h1", { text: "The pipeline run could not be loaded." }),

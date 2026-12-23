@@ -1,0 +1,93 @@
+# Data contracts for the fund operations database (Larkspur Funds, fictional).
+# Same keys as config/tables.yml. A new business domain is a new contract file plus its gold tables;
+# extract, bronze, silver, quarantine and reconciliation do not change.
+
+hash_salt_env: LAKEHOUSE_PII_SALT   # set this secret in production; the demo uses a fixed salt
+
+tables:
+  securities:
+    source: Security master
+    primary_key: [security_id]
+    watermark: updated_at
+    scd2: [credit_rating, status]
+    columns:
+      security_id: string
+      issuer_name: string
+      asset_class: string
+      sector: string
+      credit_rating: string
+      status: string
+      updated_at: timestamp
+    expectations:
+      - name: asset_class_values
+        rule: "asset_class IN ('Equity', 'Corporate bond', 'Municipal bond', 'Treasury')"
+
+  prices:
+    source: Vendor price feed
+    primary_key: [security_id, price_date]
+    watermark: updated_at
+    columns:
+      security_id: string
+      price_date: date
+      price: decimal(18,4)
+      updated_at: timestamp
+    expectations:
+      - name: price_above_zero
+        rule: "price > 0"
+      - name: price_not_future_dated
+        rule: "price_date <= to_date(updated_at)"
+
+  positions:
+    source: Fund accounting system
+    primary_key: [fund_code, security_id]
+    watermark: updated_at
+    columns:
+      fund_code: string
+      security_id: string
+      quantity: decimal(18,4)
+      updated_at: timestamp
+      is_deleted: boolean
+    expectations:
+      - name: quantity_present
+        rule: "quantity IS NOT NULL"
+
+  trades:
+    source: Order management system
+    primary_key: [trade_id]
+    watermark: updated_at
+    columns:
+      trade_id: string
+      fund_code: string
+      security_id: string
+      side: string
+      quantity: decimal(18,4)
+      price: decimal(18,4)
+      status: string
+      trade_date: date
+      settle_date: date
+      updated_at: timestamp
+      is_deleted: boolean
+    expectations:
+      - name: side_values
+        rule: "side IN ('BUY', 'SELL')"
+      - name: settles_on_or_after_trade
+        rule: "settle_date >= trade_date"
+
+  client_accounts:
+    source: Client onboarding system
+    primary_key: [account_id]
+    watermark: updated_at
+    pii: [client_name, email, phone]
+    columns:
+      account_id: string
+      fund_code: string
+      client_name: string
+      email: string
+      phone: string
+      account_type: string
+      units: decimal(18,4)
+      updated_at: timestamp
+      is_deleted: boolean
+    expectations:
+      - name: account_type_values
+        rule: "account_type IN ('Institutional', 'Advisor', 'Retirement plan', 'Individual')"

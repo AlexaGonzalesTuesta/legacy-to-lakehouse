@@ -38,6 +38,8 @@ def cast_to_contract(df: DataFrame, contract: Dict[str, Any]) -> DataFrame:
         c = F.when(c == "", None).otherwise(c)
         if typ == "int":
             c = c.cast("int")
+        elif typ.startswith("decimal"):
+            c = c.cast(typ)
         elif typ == "date":
             c = F.to_date(c, "yyyy-MM-dd")
         elif typ == "timestamp":

@@ -5,13 +5,14 @@ import json
 import os
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 import yaml
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 
 from legacy.extract import hash_columns
+from . import gold as gold_tables
 from . import transforms as T
 from .store import Store
 
@@ -36,12 +37,14 @@ def read_landing(spark: SparkSession, landing: str, table: str, batch_id: int, c
 
 
 class Pipeline:
-    def __init__(self, spark: SparkSession, store: Store, landing: str, cfg: Optional[Dict[str, Any]] = None):
+    def __init__(self, spark: SparkSession, store: Store, landing: str, cfg: Optional[Dict[str, Any]] = None,
+                 gold: Callable[[Store], Dict[str, DataFrame]] = gold_tables.recalls):
         self.spark = spark
         self.store = store
         self.landing = landing
         self.cfg = cfg or load_contracts()
         self.contracts = self.cfg["tables"]
+        self.gold = gold
 
     # ---------- one table, one batch ----------
     def process_table(self, table: str, batch_id: int) -> Dict[str, Any]:
@@ -77,8 +80,8 @@ class Pipeline:
         m["quarantined"] = n_bad
 
         good = T.latest_per_key(typed.filter(F.size("_failed_rules") == 0).drop("_failed_rules"), keys, wm)
-        if table in ("recalls", "complaints"):
-            good = good.withColumn("component_group", T.component_group("component" if table == "recalls" else "components"))
+        if "component_source" in c:
+            good = good.withColumn("component_group", T.component_group(c["component_source"]))
         good = T.hash_pii(good, pii, salt(self.cfg))
 
         if self.store.exists("silver", table):
@@ -104,34 +107,8 @@ class Pipeline:
 
     # ---------- gold ----------
     def build_gold(self) -> Dict[str, int]:
-        s = lambda t: self.store.read("silver", t)  # noqa: E731
-        recalls = s("recalls").select("campaign_number", "make", "model", "model_year", "component_group", "park_it")
-        owners = s("vehicle_owners").select("vin", "make", "model", "model_year", "preferred_dealer")
-        dealers = s("dealers").select("dealer_code", "dealer_name", "city", "state", "region", "status")
-        orders = s("repair_orders").filter("status = 'completed'").select("vin", "campaign_number").distinct() \
-            .withColumn("repaired", F.lit(True))
-
-        # Every owner vehicle covered by a recall, and whether the repair is done.
-        exposure = (owners.join(F.broadcast(recalls), on=["make", "model", "model_year"])
-                    .join(orders, on=["vin", "campaign_number"], how="left")
-                    .withColumn("repaired", F.coalesce("repaired", F.lit(False))))
-        by_campaign = (exposure.groupBy("campaign_number", "component_group", "park_it")
-                       .agg(F.countDistinct("vin").alias("vehicles_affected"),
-                            F.sum(F.col("repaired").cast("int")).alias("vehicles_repaired"),
-                            F.concat_ws(", ", F.array_sort(F.collect_set(F.concat_ws(" ", "make", "model")))).alias("vehicles"))
-                       .withColumn("completion_rate", F.round(F.col("vehicles_repaired") / F.col("vehicles_affected"), 4)))
-        by_dealer = (exposure.groupBy(F.col("preferred_dealer").alias("dealer_code"))
-                     .agg(F.count("*").alias("open_recall_repairs_needed"),
-                          F.sum(F.col("repaired").cast("int")).alias("repairs_completed"))
-                     .join(F.broadcast(dealers), on="dealer_code", how="left")
-                     .withColumn("completion_rate", F.round(F.col("repairs_completed") / F.col("open_recall_repairs_needed"), 4)))
-        trend = (s("complaints").withColumn("month", F.date_format("filed_date", "yyyy-MM"))
-                 .groupBy("make", "model", "component_group", "month")
-                 .agg(F.count("*").alias("complaints"), F.sum(F.col("crash").cast("int")).alias("crashes"),
-                      F.sum("injuries").alias("injuries")))
         out = {}
-        for name, df in (("recall_completion_by_campaign", by_campaign), ("recall_completion_by_dealer", by_dealer),
-                         ("complaint_trend_monthly", trend)):
+        for name, df in self.gold(self.store).items():
             self.store.overwrite(df, "gold", name)
             out[name] = self.store.read("gold", name).count()
         return out

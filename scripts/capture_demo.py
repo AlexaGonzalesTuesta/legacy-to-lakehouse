@@ -32,7 +32,7 @@ def main(chrome: str = "") -> None:
             frames.append(Image.open(io.BytesIO(page.screenshot())).convert("P", palette=Image.ADAPTIVE, colors=128))
 
         frame()
-        for tab in ("Nightly loads", "Recall completion", "Pipeline"):
+        for tab in ("Fund valuation", "Nightly loads", "Pipeline"):
             page.click(f"#nav a:has-text('{tab}')")
             page.evaluate("window.scrollTo(0, 0)")
             page.wait_for_timeout(200)

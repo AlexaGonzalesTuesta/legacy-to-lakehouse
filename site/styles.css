@@ -214,3 +214,15 @@ dialog#about .x:hover { background: var(--wash); color: var(--ink); }
 }
 
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+/* Dataset switch in the top bar */
+.datasets { display: flex; border: 1px solid #3a4048; border-radius: var(--r); overflow: hidden; flex: none; }
+.datasets button { border: 0; background: none; color: var(--chrome-dim); font: 500 13px/26px var(--sans); padding: 0 12px; cursor: pointer; transition: background .12s, color .12s; }
+.datasets button + button { border-left: 1px solid #3a4048; }
+.datasets button:hover { color: #fff; }
+.datasets button[aria-pressed="true"] { background: var(--chrome-2); color: #fff; }
+.datasets button:focus-visible { outline-offset: -2px; }
+.grid td.off { color: var(--accent); font-weight: 500; }
+.note { margin: 0 0 24px; }
+@media (max-width: 900px) { .workspace, #scannedLabel { display: none; } }
+@media (max-width: 560px) { .datasets button { padding: 0 8px; font-size: 12px; } .topbar .product { font-size: 0; gap: 0; } }
